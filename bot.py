@@ -118,7 +118,9 @@ def run_bot():
                 download_state = {"last": -5}
 
                 download_progress = make_progress_callback(
-                    status, "⏳ Downloading file...", download_state
+                    status,
+                    "⏳ Downloading file...",
+                    download_state
                 )
 
                 logging.info("Downloading: %s", old_name)
@@ -134,7 +136,10 @@ def run_bot():
 
                 file_size = os.path.getsize(file_path)
 
-                logging.info("Download complete: %s bytes", file_size)
+                logging.info(
+                    "Download complete: %s bytes",
+                    file_size
+                )
 
                 uploaded_file = None
 
@@ -155,7 +160,8 @@ def run_bot():
                         )
 
                         logging.info(
-                            "Upload attempt %s/3", attempt
+                            "Upload attempt %s/3",
+                            attempt
                         )
 
                         uploaded_file = await client.upload_file(
@@ -163,16 +169,18 @@ def run_bot():
                             part_size_kb=512,
                             file_name=new_name,
                             use_cache=False,
-                            workers=1,
                             progress_callback=upload_progress
                         )
 
-                        logging.info("Upload completed successfully")
+                        logging.info(
+                            "Upload completed successfully"
+                        )
                         break
 
                     except Exception:
                         logging.exception(
-                            "Upload attempt %s failed", attempt
+                            "Upload attempt %s failed",
+                            attempt
                         )
 
                         if attempt == 3:
@@ -185,7 +193,9 @@ def run_bot():
 
                         await asyncio.sleep(5)
 
-                await status.edit("📤 Sending file to Telegram...")
+                await status.edit(
+                    "📤 Sending file to Telegram..."
+                )
 
                 await client.send_file(
                     event.chat_id,
@@ -202,10 +212,15 @@ def run_bot():
                     "✅ File processed successfully!"
                 )
 
-                logging.info("File processed: %s", new_name)
+                logging.info(
+                    "File processed: %s",
+                    new_name
+                )
 
             except Exception:
-                logging.exception("File processing failed")
+                logging.exception(
+                    "File processing failed"
+                )
 
                 try:
                     if status:
@@ -220,7 +235,10 @@ def run_bot():
                     pass
 
             finally:
-                shutil.rmtree(folder, ignore_errors=True)
+                shutil.rmtree(
+                    folder,
+                    ignore_errors=True
+                )
 
     client.start(bot_token=BOT_TOKEN)
 
