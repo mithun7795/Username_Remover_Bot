@@ -17,6 +17,8 @@ API_HASH = os.getenv("API_HASH")
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
 
+file_lock = asyncio.Lock()
+
 
 @app.route("/")
 def home():
@@ -33,6 +35,29 @@ def run_bot():
         API_HASH,
         loop=loop
     )
+
+    async def progress_updater(message, action, current, total, state):
+        if not total:
+            return
+
+        percent = int(current * 100 / total)
+
+        if percent >= state["last"] + 5 or percent == 100:
+            state["last"] = percent
+
+            current_mb = current / (1024 * 1024)
+            total_mb = total / (1024 * 1024)
+
+            text = (
+                f"{action}\n\n"
+                f"📊 Progress: {percent}%\n"
+                f"📦 {current_mb:.1f} MB / {total_mb:.1f} MB"
+            )
+
+            try:
+                await message.edit(text)
+            except Exception:
+                pass
 
     @client.on(events.NewMessage(
         incoming=True,
@@ -57,75 +82,101 @@ def run_bot():
             await event.reply("❌ File name not found.")
             return
 
-        old_name = os.path.basename(media.name)
+        async with file_lock:
+            old_name = os.path.basename(media.name)
 
-        new_name = re.sub(
-            r"@[A-Za-z0-9_]+", "", old_name
-        )
-        new_name = re.sub(r"\s+", " ", new_name)
-        new_name = re.sub(r"[_-]{2,}", "_", new_name)
-        new_name = new_name.strip(" ._-") or "file"
-
-        folder = tempfile.mkdtemp()
-        file_path = os.path.join(folder, new_name)
-
-        try:
-            await event.reply("⏳ Downloading file...")
-
-            logging.info("Downloading: %s", old_name)
-
-            await client.download_media(
-                event.message,
-                file=file_path
+            new_name = re.sub(
+                r"@[A-Za-z0-9_]+", "", old_name
             )
+            new_name = re.sub(r"\s+", " ", new_name)
+            new_name = re.sub(r"[_-]{2,}", "_", new_name)
+            new_name = new_name.strip(" ._-") or "file"
 
-            if not os.path.exists(file_path):
-                raise Exception("Download failed")
+            folder = tempfile.mkdtemp()
+            file_path = os.path.join(folder, new_name)
 
-            file_size = os.path.getsize(file_path)
+            try:
+                status = await event.reply(
+                    "⏳ Downloading file...\n\n📊 Progress: 0%"
+                )
 
-            logging.info(
-                "Download complete: %s bytes",
-                file_size
-            )
+                download_state = {"last": -5}
 
-            await event.reply("⬆️ Uploading file... Please wait.")
-
-            last_logged = [0]
-
-            def upload_progress(current, total):
-                percent = int(current * 100 / total)
-
-                if percent >= last_logged[0] + 10 or percent == 100:
-                    last_logged[0] = percent
-                    logging.info(
-                        "Upload progress: %s%%",
-                        percent
+                def download_progress(current, total):
+                    asyncio.create_task(
+                        progress_updater(
+                            status,
+                            "⏳ Downloading file...",
+                            current,
+                            total,
+                            download_state
+                        )
                     )
 
-            await client.send_file(
-                event.chat_id,
-                file_path,
-                caption=f"✅ Filename cleaned:\n{new_name}",
-                force_document=True,
-                attributes=[
-                    types.DocumentAttributeFilename(new_name)
-                ],
-                mime_type="application/octet-stream",
-                part_size_kb=512,
-                progress_callback=upload_progress
-            )
+                logging.info("Downloading: %s", old_name)
 
-            logging.info("File processed: %s", new_name)
+                await client.download_media(
+                    event.message,
+                    file=file_path,
+                    progress_callback=download_progress
+                )
 
-        except Exception:
-            logging.exception("File processing failed")
-            await event.reply(
-                "❌ File processing failed. Please try again."
-            )
+                if not os.path.exists(file_path):
+                    raise Exception("Download failed")
 
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+                file_size = os.path.getsize(file_path)
+
+                logging.info(
+                    "Download complete: %s bytes",
+                    file_size
+                )
+
+                await status.edit(
+                    "✅ Download complete!\n\n"
+                    "⬆️ Uploading file...\n\n"
+                    "📊 Progress: 0%"
+                )
+
+                upload_state = {"last": -5}
+
+                def upload_progress(current, total):
+                    asyncio.create_task(
+                        progress_updater(
+                            status,
+                            "⬆️ Uploading file...",
+                            current,
+                            total,
+                            upload_state
+                        )
+                    )
+
+                await client.send_file(
+                    event.chat_id,
+                    file_path,
+                    caption=f"✅ Filename cleaned:\n{new_name}",
+                    force_document=True,
+                    attributes=[
+                        types.DocumentAttributeFilename(new_name)
+                    ],
+                    mime_type="application/octet-stream",
+                    part_size_kb=512,
+                    progress_callback=upload_progress
+                )
+
+                await status.edit(
+                    "✅ File processed successfully!"
+                )
+
+                logging.info("File processed: %s", new_name)
+
+            except Exception:
+                logging.exception("File processing failed")
+                await event.reply(
+                    "❌ File processing failed. Please try again."
+                )
+
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
 
