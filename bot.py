@@ -88,7 +88,7 @@ def run_bot():
             uploaded_file = await client.upload_file(
                 file_path,
                 file_name=new_name,
-                part_size_kb=512,
+                part_size_MB=512,
                 workers=4
             )
 
