@@ -34,7 +34,6 @@ def run_bot():
         loop=loop
     )
 
-    # START COMMAND
     @client.on(events.NewMessage(
         incoming=True,
         pattern=r"^/start$"
@@ -47,7 +46,6 @@ def run_bot():
             "✅ Send one file at a time."
         )
 
-    # REMOVE USERNAME FROM FILE NAME
     @client.on(events.NewMessage(incoming=True))
     async def remove_username(event):
         media = event.file
@@ -61,7 +59,9 @@ def run_bot():
 
         old_name = os.path.basename(media.name)
 
-        new_name = re.sub(r"@[A-Za-z0-9_]+", "", old_name)
+        new_name = re.sub(
+            r"@[A-Za-z0-9_]+", "", old_name
+        )
         new_name = re.sub(r"\s+", " ", new_name)
         new_name = re.sub(r"[_-]{2,}", "_", new_name)
         new_name = new_name.strip(" ._-") or "file"
@@ -83,7 +83,9 @@ def run_bot():
                 raise Exception("Download failed")
 
             file_size = os.path.getsize(file_path)
-            logging.info("Download complete: %s bytes", file_size)
+            logging.info(
+                "Download complete: %s bytes", file_size
+            )
 
             await event.reply("⬆️ Uploading file...")
 
@@ -115,10 +117,10 @@ def run_bot():
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    client.start(bot_token=BOT_TOKEN)
+    await client.start(bot_token=BOT_TOKEN)
 
     logging.info("Username Remover Bot started")
-    client.run_until_disconnected()
+    await client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
@@ -127,7 +129,8 @@ if not BOT_TOKEN or not API_ID or not API_HASH:
     )
 
 
-threading.Thread(
-    target=run_bot,
+bot_thread = threading.Thread(
+    target=lambda: asyncio.run(run_bot()),
     daemon=True
-).start()
+)
+bot_thread.start()
