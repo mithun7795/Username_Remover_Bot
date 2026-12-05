@@ -8,14 +8,13 @@ import threading
 import logging
 
 from flask import Flask
-from telethon import TelegramClient, events
+from telethon import TelegramClient, events, types
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
 
 app = Flask(__name__)
-
 logging.basicConfig(level=logging.INFO)
 
 
@@ -35,7 +34,6 @@ def run_bot():
         loop=loop
     )
 
-    # START COMMAND
     @client.on(events.NewMessage(
         incoming=True,
         pattern=r"^/start$"
@@ -48,10 +46,8 @@ def run_bot():
             "✅ Send one file at a time."
         )
 
-    # REMOVE USERNAME FROM FILE NAME
     @client.on(events.NewMessage(incoming=True))
     async def remove_username(event):
-
         media = event.file
 
         if not media:
@@ -84,6 +80,8 @@ def run_bot():
         try:
             await event.reply("⏳ Processing your file...")
 
+            logging.info("Downloading: %s", old_name)
+
             await client.download_media(
                 event.message,
                 file=file_path
@@ -92,11 +90,27 @@ def run_bot():
             if not os.path.exists(file_path):
                 raise Exception("Download failed")
 
+            file_size = os.path.getsize(file_path)
+            logging.info("Download complete: %s bytes", file_size)
+
+            await event.reply("⬆️ Uploading cleaned file...")
+
+            # Faster upload: 512 KB chunks and 4 workers
+            uploaded_file = await client.upload_file(
+                file_path,
+                part_size_kb=512,
+                workers=4
+            )
+
             await client.send_file(
                 event.chat_id,
-                file_path,
+                uploaded_file,
                 caption=f"✅ Filename cleaned:\n{new_name}",
-                force_document=True
+                force_document=True,
+                attributes=[
+                    types.DocumentAttributeFilename(new_name)
+                ],
+                mime_type="application/octet-stream"
             )
 
             logging.info("File processed: %s", new_name)
@@ -113,7 +127,6 @@ def run_bot():
     client.start(bot_token=BOT_TOKEN)
 
     logging.info("Username Remover Bot started")
-
     client.run_until_disconnected()
 
 
