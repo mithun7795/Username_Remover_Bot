@@ -1,6 +1,7 @@
 
 import os
 import re
+import shutil
 import asyncio
 import tempfile
 import threading
@@ -14,11 +15,14 @@ API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
 
 app = Flask(__name__)
+
 logging.basicConfig(level=logging.INFO)
+
 
 @app.route("/")
 def home():
     return "Username Remover Bot is running!"
+
 
 def run_bot():
     loop = asyncio.new_event_loop()
@@ -31,17 +35,45 @@ def run_bot():
         loop=loop
     )
 
+    # START COMMAND
+    @client.on(events.NewMessage(
+        incoming=True,
+        pattern=r"^/start$"
+    ))
+    async def start(event):
+        await event.reply(
+            "👋 Welcome to Username Remover Bot!\n\n"
+            "📁 Forward your file here.\n"
+            "I will remove @username from its filename.\n\n"
+            "✅ Send one file at a time."
+        )
+
+    # REMOVE USERNAME FROM FILE NAME
     @client.on(events.NewMessage(incoming=True))
     async def remove_username(event):
+
         media = event.file
 
-        if not media or not media.name:
+        if not media:
+            return
+
+        if not media.name:
+            await event.reply(
+                "❌ File name not found. Please send a document with a filename."
+            )
             return
 
         old_name = os.path.basename(media.name)
 
-        new_name = re.sub(r"@[A-Za-z0-9_]+", "", old_name)
-        new_name = re.sub(r"\s+", " ", new_name).strip()
+        new_name = re.sub(
+            r"@[A-Za-z0-9_]+",
+            "",
+            old_name
+        )
+
+        new_name = re.sub(r"\s+", " ", new_name)
+        new_name = re.sub(r"[_-]{2,}", "_", new_name)
+        new_name = new_name.strip(" ._-")
 
         if not new_name:
             new_name = "file"
@@ -57,12 +89,17 @@ def run_bot():
                 file=file_path
             )
 
+            if not os.path.exists(file_path):
+                raise Exception("Download failed")
+
             await client.send_file(
                 event.chat_id,
                 file_path,
-                caption=f"✅ Filename cleaned: {new_name}",
+                caption=f"✅ Filename cleaned:\n{new_name}",
                 force_document=True
             )
+
+            logging.info("File processed: %s", new_name)
 
         except Exception:
             logging.exception("File processing failed")
@@ -71,16 +108,22 @@ def run_bot():
             )
 
         finally:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-            if os.path.exists(folder):
-                os.rmdir(folder)
+            shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
-    logging.info("Bot started")
+
+    logging.info("Username Remover Bot started")
+
     client.run_until_disconnected()
 
-if not BOT_TOKEN or not API_ID or not API_HASH:
-    raise RuntimeError("BOT_TOKEN, API_ID and API_HASH are required")
 
-threading.Thread(target=run_bot, daemon=True).start()
+if not BOT_TOKEN or not API_ID or not API_HASH:
+    raise RuntimeError(
+        "BOT_TOKEN, API_ID and API_HASH are required"
+    )
+
+
+threading.Thread(
+    target=run_bot,
+    daemon=True
+).start()
