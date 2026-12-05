@@ -1,3 +1,4 @@
+
 import os
 import re
 import shutil
@@ -48,6 +49,7 @@ def run_bot():
 
         if percent >= state["last"] + 5 or percent == 100:
             state["last"] = percent
+
             current_mb = current / (1024 * 1024)
             total_mb = total / (1024 * 1024)
 
@@ -59,6 +61,19 @@ def run_bot():
                 )
             except Exception:
                 logging.warning("Progress message update failed")
+
+    def make_progress_callback(status, action, state):
+        def callback(current, total):
+            def schedule():
+                asyncio.create_task(
+                    progress_updater(
+                        status, action, current, total, state
+                    )
+                )
+
+            loop.call_soon_threadsafe(schedule)
+
+        return callback
 
     @client.on(events.NewMessage(incoming=True, pattern=r"^/start$"))
     async def start(event):
@@ -82,13 +97,18 @@ def run_bot():
 
         async with file_lock:
             old_name = os.path.basename(media.name)
-            new_name = re.sub(r"@[A-Za-z0-9_]+", "", old_name)
+
+            new_name = re.sub(
+                r"@[A-Za-z0-9_]+", "", old_name
+            )
             new_name = re.sub(r"\s+", " ", new_name)
             new_name = re.sub(r"[_-]{2,}", "_", new_name)
             new_name = new_name.strip(" ._-") or "file"
 
             folder = tempfile.mkdtemp()
             file_path = os.path.join(folder, new_name)
+
+            status = None
 
             try:
                 status = await event.reply(
@@ -97,17 +117,9 @@ def run_bot():
 
                 download_state = {"last": -5}
 
-                def download_progress(current, total):
-                    loop.call_soon_threadsafe(
-                        asyncio.create_task,
-                        progress_updater(
-                            status,
-                            "⏳ Downloading file...",
-                            current,
-                            total,
-                            download_state
-                        )
-                    )
+                download_progress = make_progress_callback(
+                    status, "⏳ Downloading file...", download_state
+                )
 
                 logging.info("Downloading: %s", old_name)
 
@@ -121,67 +133,109 @@ def run_bot():
                     raise RuntimeError("Download failed")
 
                 file_size = os.path.getsize(file_path)
+
                 logging.info("Download complete: %s bytes", file_size)
 
-                await status.edit(
-                    "✅ Download complete!\n\n"
-                    "⬆️ Uploading file...\n\n"
-                    "📊 Progress: 0%"
-                )
+                uploaded_file = None
 
-                upload_state = {"last": -5}
+                for attempt in range(1, 4):
+                    try:
+                        await status.edit(
+                            f"⬆️ Uploading file... (Attempt {attempt}/3)\n\n"
+                            "📊 Progress: 0%\n"
+                            f"📦 0 MB / {file_size / (1024 * 1024):.1f} MB"
+                        )
 
-                def upload_progress(current, total):
-                    loop.call_soon_threadsafe(
-                        asyncio.create_task,
-                        progress_updater(
+                        upload_state = {"last": -5}
+
+                        upload_progress = make_progress_callback(
                             status,
                             "⬆️ Uploading file...",
-                            current,
-                            total,
                             upload_state
                         )
-                    )
 
-                # One send attempt only: automatic retry after an ambiguous
-                # network failure could create duplicate files in the chat.
+                        logging.info(
+                            "Upload attempt %s/3", attempt
+                        )
+
+                        uploaded_file = await client.upload_file(
+                            file_path,
+                            part_size_kb=512,
+                            file_name=new_name,
+                            use_cache=False,
+                            workers=1,
+                            progress_callback=upload_progress
+                        )
+
+                        logging.info("Upload completed successfully")
+                        break
+
+                    except Exception:
+                        logging.exception(
+                            "Upload attempt %s failed", attempt
+                        )
+
+                        if attempt == 3:
+                            raise
+
+                        await status.edit(
+                            f"⚠️ Upload failed. Retrying...\n"
+                            f"Attempt {attempt}/3"
+                        )
+
+                        await asyncio.sleep(5)
+
+                await status.edit("📤 Sending file to Telegram...")
+
                 await client.send_file(
                     event.chat_id,
-                    file_path,
+                    uploaded_file,
                     caption=f"✅ Filename cleaned:\n{new_name}",
                     force_document=True,
                     attributes=[
                         types.DocumentAttributeFilename(new_name)
                     ],
-                    mime_type="application/octet-stream",
-                    part_size_kb=512,
-                    progress_callback=upload_progress
+                    mime_type="application/octet-stream"
                 )
 
-                await status.edit("✅ File processed successfully!")
+                await status.edit(
+                    "✅ File processed successfully!"
+                )
+
                 logging.info("File processed: %s", new_name)
 
             except Exception:
                 logging.exception("File processing failed")
+
                 try:
-                    await status.edit(
-                        "❌ File processing failed. Please check Render Logs."
-                    )
+                    if status:
+                        await status.edit(
+                            "❌ File processing failed. Please check Render Logs."
+                        )
+                    else:
+                        await event.reply(
+                            "❌ File processing failed."
+                        )
                 except Exception:
-                    await event.reply(
-                        "❌ File processing failed. Please check Render Logs."
-                    )
+                    pass
 
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
+
     logging.info("Username Remover Bot started")
+
     client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
-    raise RuntimeError("BOT_TOKEN, API_ID and API_HASH are required")
+    raise RuntimeError(
+        "BOT_TOKEN, API_ID and API_HASH are required"
+    )
 
 
-threading.Thread(target=run_bot, daemon=True).start()
+threading.Thread(
+    target=run_bot,
+    daemon=True
+).start()
