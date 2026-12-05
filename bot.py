@@ -1,3 +1,4 @@
+
 import os
 import re
 import telebot
@@ -10,16 +11,16 @@ def remove_username(message):
     media = message.document or message.video
     old_name = media.file_name or "file"
 
-    new_name = re.sub(r"@jjyfry77ru", "", old_name).strip()
+    # Remove any @username from filename
+    new_name = re.sub(r'@[A-Za-z0-9_]+', '', old_name)
+    new_name = re.sub(r'\s+', ' ', new_name).strip()
 
-    bot.send_message(message.chat.id, f"New filename: {new_name}")
-
-    file_info = bot.get_file(media.file_id)
-    downloaded = bot.download_file(file_info.file_path)
+    info = bot.get_file(media.file_id)
+    data = bot.download_file(info.file_path)
 
     bot.send_document(
         message.chat.id,
-        downloaded,
+        data,
         visible_file_name=new_name
     )
 
