@@ -1,4 +1,3 @@
-
 import os
 import re
 import shutil
@@ -17,8 +16,6 @@ API_HASH = os.getenv("API_HASH")
 app = Flask(__name__)
 logging.basicConfig(level=logging.INFO)
 
-file_lock = asyncio.Lock()
-
 
 @app.route("/")
 def home():
@@ -29,11 +26,18 @@ def run_bot():
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
+    file_lock = asyncio.Lock()
+
     client = TelegramClient(
         "username_remover",
         API_ID,
         API_HASH,
-        loop=loop
+        loop=loop,
+        connection_retries=10,
+        request_retries=10,
+        retry_delay=5,
+        auto_reconnect=True,
+        timeout=60
     )
 
     async def progress_updater(message, action, current, total, state):
@@ -44,25 +48,19 @@ def run_bot():
 
         if percent >= state["last"] + 5 or percent == 100:
             state["last"] = percent
-
             current_mb = current / (1024 * 1024)
             total_mb = total / (1024 * 1024)
 
-            text = (
-                f"{action}\n\n"
-                f"📊 Progress: {percent}%\n"
-                f"📦 {current_mb:.1f} MB / {total_mb:.1f} MB"
-            )
-
             try:
-                await message.edit(text)
+                await message.edit(
+                    f"{action}\n\n"
+                    f"📊 Progress: {percent}%\n"
+                    f"📦 {current_mb:.1f} MB / {total_mb:.1f} MB"
+                )
             except Exception:
-                pass
+                logging.warning("Progress message update failed")
 
-    @client.on(events.NewMessage(
-        incoming=True,
-        pattern=r"^/start$"
-    ))
+    @client.on(events.NewMessage(incoming=True, pattern=r"^/start$"))
     async def start(event):
         await event.reply(
             "👋 Welcome to Username Remover Bot!\n\n"
@@ -84,10 +82,7 @@ def run_bot():
 
         async with file_lock:
             old_name = os.path.basename(media.name)
-
-            new_name = re.sub(
-                r"@[A-Za-z0-9_]+", "", old_name
-            )
+            new_name = re.sub(r"@[A-Za-z0-9_]+", "", old_name)
             new_name = re.sub(r"\s+", " ", new_name)
             new_name = re.sub(r"[_-]{2,}", "_", new_name)
             new_name = new_name.strip(" ._-") or "file"
@@ -103,7 +98,8 @@ def run_bot():
                 download_state = {"last": -5}
 
                 def download_progress(current, total):
-                    asyncio.create_task(
+                    loop.call_soon_threadsafe(
+                        asyncio.create_task,
                         progress_updater(
                             status,
                             "⏳ Downloading file...",
@@ -122,14 +118,10 @@ def run_bot():
                 )
 
                 if not os.path.exists(file_path):
-                    raise Exception("Download failed")
+                    raise RuntimeError("Download failed")
 
                 file_size = os.path.getsize(file_path)
-
-                logging.info(
-                    "Download complete: %s bytes",
-                    file_size
-                )
+                logging.info("Download complete: %s bytes", file_size)
 
                 await status.edit(
                     "✅ Download complete!\n\n"
@@ -140,7 +132,8 @@ def run_bot():
                 upload_state = {"last": -5}
 
                 def upload_progress(current, total):
-                    asyncio.create_task(
+                    loop.call_soon_threadsafe(
+                        asyncio.create_task,
                         progress_updater(
                             status,
                             "⬆️ Uploading file...",
@@ -150,6 +143,8 @@ def run_bot():
                         )
                     )
 
+                # One send attempt only: automatic retry after an ambiguous
+                # network failure could create duplicate files in the chat.
                 await client.send_file(
                     event.chat_id,
                     file_path,
@@ -163,35 +158,30 @@ def run_bot():
                     progress_callback=upload_progress
                 )
 
-                await status.edit(
-                    "✅ File processed successfully!"
-                )
-
+                await status.edit("✅ File processed successfully!")
                 logging.info("File processed: %s", new_name)
 
             except Exception:
                 logging.exception("File processing failed")
-                await event.reply(
-                    "❌ File processing failed. Please try again."
-                )
+                try:
+                    await status.edit(
+                        "❌ File processing failed. Please check Render Logs."
+                    )
+                except Exception:
+                    await event.reply(
+                        "❌ File processing failed. Please check Render Logs."
+                    )
 
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
-
     logging.info("Username Remover Bot started")
-
     client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
-    raise RuntimeError(
-        "BOT_TOKEN, API_ID and API_HASH are required"
-    )
+    raise RuntimeError("BOT_TOKEN, API_ID and API_HASH are required")
 
 
-threading.Thread(
-    target=run_bot,
-    daemon=True
-).start()
+threading.Thread(target=run_bot, daemon=True).start()
