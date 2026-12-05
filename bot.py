@@ -82,28 +82,38 @@ def run_bot():
             if not os.path.exists(file_path):
                 raise Exception("Download failed")
 
+            file_size = os.path.getsize(file_path)
+
             logging.info(
                 "Download complete: %s bytes",
-                os.path.getsize(file_path)
+                file_size
             )
 
-            await event.reply("⬆️ Uploading file...")
+            await event.reply("⬆️ Uploading file... Please wait.")
 
-            uploaded_file = await client.upload_file(
-                file_path,
-                file_name=new_name,
-                part_size_kb=512
-            )
+            last_logged = [0]
+
+            def upload_progress(current, total):
+                percent = int(current * 100 / total)
+
+                if percent >= last_logged[0] + 10 or percent == 100:
+                    last_logged[0] = percent
+                    logging.info(
+                        "Upload progress: %s%%",
+                        percent
+                    )
 
             await client.send_file(
                 event.chat_id,
-                uploaded_file,
+                file_path,
                 caption=f"✅ Filename cleaned:\n{new_name}",
                 force_document=True,
                 attributes=[
                     types.DocumentAttributeFilename(new_name)
                 ],
-                mime_type="application/octet-stream"
+                mime_type="application/octet-stream",
+                part_size_kb=512,
+                progress_callback=upload_progress
             )
 
             logging.info("File processed: %s", new_name)
