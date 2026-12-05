@@ -54,31 +54,21 @@ def run_bot():
             return
 
         if not media.name:
-            await event.reply(
-                "❌ File name not found. Please send a document with a filename."
-            )
+            await event.reply("❌ File name not found.")
             return
 
         old_name = os.path.basename(media.name)
 
-        new_name = re.sub(
-            r"@[A-Za-z0-9_]+",
-            "",
-            old_name
-        )
-
+        new_name = re.sub(r"@[A-Za-z0-9_]+", "", old_name)
         new_name = re.sub(r"\s+", " ", new_name)
         new_name = re.sub(r"[_-]{2,}", "_", new_name)
-        new_name = new_name.strip(" ._-")
-
-        if not new_name:
-            new_name = "file"
+        new_name = new_name.strip(" ._-") or "file"
 
         folder = tempfile.mkdtemp()
         file_path = os.path.join(folder, new_name)
 
         try:
-            await event.reply("⏳ Processing your file...")
+            await event.reply("⏳ Downloading file...")
 
             logging.info("Downloading: %s", old_name)
 
@@ -93,11 +83,11 @@ def run_bot():
             file_size = os.path.getsize(file_path)
             logging.info("Download complete: %s bytes", file_size)
 
-            await event.reply("⬆️ Uploading cleaned file...")
+            await event.reply("⬆️ Uploading file...")
 
-            # Faster upload: 512 KB chunks and 4 workers
             uploaded_file = await client.upload_file(
                 file_path,
+                file_name=new_name,
                 part_size_kb=512,
                 workers=4
             )
@@ -117,26 +107,18 @@ def run_bot():
 
         except Exception:
             logging.exception("File processing failed")
-            await event.reply(
-                "❌ File processing failed. Please try again."
-            )
+            await event.reply("❌ File processing failed. Please try again.")
 
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
-
     logging.info("Username Remover Bot started")
     client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
-    raise RuntimeError(
-        "BOT_TOKEN, API_ID and API_HASH are required"
-    )
+    raise RuntimeError("BOT_TOKEN, API_ID and API_HASH are required")
 
 
-threading.Thread(
-    target=run_bot,
-    daemon=True
-).start()
+threading.Thread(target=run_bot, daemon=True).start()
