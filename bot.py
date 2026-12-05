@@ -82,9 +82,9 @@ def run_bot():
             if not os.path.exists(file_path):
                 raise Exception("Download failed")
 
-            file_size = os.path.getsize(file_path)
             logging.info(
-                "Download complete: %s bytes", file_size
+                "Download complete: %s bytes",
+                os.path.getsize(file_path)
             )
 
             await event.reply("⬆️ Uploading file...")
@@ -117,10 +117,11 @@ def run_bot():
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    await client.start(bot_token=BOT_TOKEN)
+    client.start(bot_token=BOT_TOKEN)
 
     logging.info("Username Remover Bot started")
-    await client.run_until_disconnected()
+
+    client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
@@ -129,8 +130,7 @@ if not BOT_TOKEN or not API_ID or not API_HASH:
     )
 
 
-bot_thread = threading.Thread(
-    target=lambda: asyncio.run(run_bot()),
+threading.Thread(
+    target=run_bot,
     daemon=True
-)
-bot_thread.start()
+).start()
