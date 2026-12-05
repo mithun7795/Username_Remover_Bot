@@ -34,10 +34,11 @@ def run_bot():
         loop=loop
     )
 
+    # START COMMAND
     @client.on(events.NewMessage(
         incoming=True,
         pattern=r"^/start$"
-    )
+    ))
     async def start(event):
         await event.reply(
             "👋 Welcome to Username Remover Bot!\n\n"
@@ -46,6 +47,7 @@ def run_bot():
             "✅ Send one file at a time."
         )
 
+    # REMOVE USERNAME FROM FILE NAME
     @client.on(events.NewMessage(incoming=True))
     async def remove_username(event):
         media = event.file
@@ -88,8 +90,7 @@ def run_bot():
             uploaded_file = await client.upload_file(
                 file_path,
                 file_name=new_name,
-                part_size_kb=512,
-                
+                part_size_kb=512
             )
 
             await client.send_file(
@@ -107,18 +108,26 @@ def run_bot():
 
         except Exception:
             logging.exception("File processing failed")
-            await event.reply("❌ File processing failed. Please try again.")
+            await event.reply(
+                "❌ File processing failed. Please try again."
+            )
 
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
     client.start(bot_token=BOT_TOKEN)
+
     logging.info("Username Remover Bot started")
     client.run_until_disconnected()
 
 
 if not BOT_TOKEN or not API_ID or not API_HASH:
-    raise RuntimeError("BOT_TOKEN, API_ID and API_HASH are required")
+    raise RuntimeError(
+        "BOT_TOKEN, API_ID and API_HASH are required"
+    )
 
 
-threading.Thread(target=run_bot, daemon=True).start()
+threading.Thread(
+    target=run_bot,
+    daemon=True
+).start()
