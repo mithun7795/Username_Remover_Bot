@@ -37,7 +37,7 @@ def run_bot():
     @client.on(events.NewMessage(
         incoming=True,
         pattern=r"^/start$"
-    ))
+    )
     async def start(event):
         await event.reply(
             "👋 Welcome to Username Remover Bot!\n\n"
@@ -88,8 +88,8 @@ def run_bot():
             uploaded_file = await client.upload_file(
                 file_path,
                 file_name=new_name,
-                part_size_MB=512,
-                workers=4
+                part_size_kb=987,
+                
             )
 
             await client.send_file(
