@@ -44,15 +44,16 @@ def run_bot():
             return
 
         try:
-            await client.forward_messages(
+            await client.send_file(
                 entity=DEST_CHANNEL_ID,
-                messages=event.message
+                file=event.media,
+                caption=event.message.message or None
             )
 
-            logging.info("File forwarded successfully!")
+            logging.info("File copied successfully without forward tag!")
 
         except Exception:
-            logging.exception("File forwarding failed!")
+            logging.exception("File copy failed!")
 
     client.start(bot_token=BOT_TOKEN)
 
