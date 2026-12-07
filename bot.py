@@ -1,11 +1,8 @@
 
 import os
-import re
 import asyncio
 import logging
 import threading
-import tempfile
-import shutil
 
 from flask import Flask
 from telethon import TelegramClient, events
@@ -18,10 +15,7 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
-NEW_USERNAME = "@Movies_file_group"
-
 MAX_PARALLEL_FILES = 1
-DOWNLOAD_TIMEOUT = 1800
 
 app = Flask(__name__)
 
@@ -33,152 +27,30 @@ logging.basicConfig(
 
 @app.route("/")
 def home():
-    return "Username Remover Bot is Running!"
-
-
-def clean_filename(filename):
-    filename = os.path.basename(filename or "file")
-    name, extension = os.path.splitext(filename)
-
-    # Remove old usernames
-    name = re.sub(r'@\w+', '', name)
-
-    # Clean filename
-    name = re.sub(r'\s+', ' ', name)
-    name = name.strip(" ._-")
-
-    if not name:
-        name = "cleaned_file"
-
-    # Add new username
-    return name + "_" + NEW_USERNAME + extension
-
-
-def clean_caption(caption):
-    if not caption:
-        return None
-
-    caption = re.sub(r'@\w+', '', caption)
-    caption = re.sub(r'\s+', ' ', caption).strip()
-
-    return caption or None
+    return "Direct Forward Bot is Running!"
 
 
 async def process_file(client, message, semaphore):
 
     async with semaphore:
-
-        temp_dir = None
-
         try:
             if not message.file:
-                logging.info("Source message has no file.")
+                logging.info("No file found.")
                 return
 
-            original_name = message.file.name or "file"
-            cleaned_name = clean_filename(original_name)
-            file_size = message.file.size or 0
+            logging.info("DIRECT FORWARD STARTED")
+            logging.info("NO DOWNLOAD - NO UPLOAD")
 
-            logging.info("New file detected: %s", original_name)
-            logging.info("New filename: %s", cleaned_name)
-            logging.info(
-                "File size: %s MB",
-                round(file_size / (1024 * 1024), 2)
-            )
-
-            temp_dir = tempfile.mkdtemp(
-                prefix="username_remover_"
-            )
-
-            download_path = os.path.join(
-                temp_dir,
-                cleaned_name
-            )
-
-            last_download_percent = [-1]
-
-            def download_progress(received, total):
-                if total:
-                    percent = int(received * 100 / total)
-
-                    if (
-                        percent >= last_download_percent[0] + 5
-                        or percent == 100
-                    ):
-                        last_download_percent[0] = percent
-
-                        logging.info(
-                            "DOWNLOAD PROGRESS: %s%% (%s MB / %s MB)",
-                            percent,
-                            round(received / (1024 * 1024), 2),
-                            round(total / (1024 * 1024), 2)
-                        )
-
-            logging.info("DOWNLOADING FILE: %s", cleaned_name)
-
-            downloaded_path = await asyncio.wait_for(
-                client.download_media(
-                    message,
-                    file=download_path,
-                    progress_callback=download_progress
-                ),
-                timeout=DOWNLOAD_TIMEOUT
-            )
-
-            if (
-                not downloaded_path
-                or not os.path.isfile(downloaded_path)
-            ):
-                raise RuntimeError("File download failed!")
-
-            logging.info("DOWNLOAD COMPLETE: %s", cleaned_name)
-            logging.info("UPLOADING RENAMED FILE...")
-
-            last_upload_percent = [-1]
-
-            def upload_progress(sent, total):
-                if total:
-                    percent = int(sent * 100 / total)
-
-                    if (
-                        percent >= last_upload_percent[0] + 5
-                        or percent == 100
-                    ):
-                        last_upload_percent[0] = percent
-
-                        logging.info(
-                            "UPLOAD PROGRESS: %s%% (%s MB / %s MB)",
-                            percent,
-                            round(sent / (1024 * 1024), 2),
-                            round(total / (1024 * 1024), 2)
-                        )
-
-            await client.send_file(
+            await client.forward_messages(
                 entity=DEST_CHANNEL_ID,
-                file=downloaded_path,
-                caption=clean_caption(message.message),
-                force_document=True,
-                part_size_kb=512,
-                progress_callback=upload_progress
+                messages=message,
+                from_peer=SOURCE_CHANNEL_ID
             )
 
-            logging.info(
-                "FILE SENT SUCCESSFULLY: %s",
-                cleaned_name
-            )
-
-        except asyncio.TimeoutError:
-            logging.error(
-                "DOWNLOAD TIMEOUT: File did not finish within 30 minutes."
-            )
+            logging.info("DIRECT FORWARD SUCCESSFUL")
 
         except Exception:
-            logging.exception("FILE PROCESSING FAILED")
-
-        finally:
-            if temp_dir and os.path.exists(temp_dir):
-                shutil.rmtree(temp_dir, ignore_errors=True)
-                logging.info("TEMP FILE CLEANED")
+            logging.exception("DIRECT FORWARD FAILED")
 
 
 async def main():
@@ -198,7 +70,7 @@ async def main():
     await client.get_me()
 
     logging.info("USER SESSION CONNECTED!")
-    logging.info("USERNAME REMOVER STARTED!")
+    logging.info("DIRECT FORWARD BOT STARTED!")
 
     semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
     active_tasks = set()
@@ -206,16 +78,13 @@ async def main():
     @client.on(events.NewMessage)
     async def file_handler(event):
 
-        if event.is_channel:
-            logging.info(
-                "Channel update received: chat_id=%s",
-                event.chat_id
-            )
-
         if event.chat_id != SOURCE_CHANNEL_ID:
             return
 
-        logging.info("SOURCE CHANNEL MESSAGE RECEIVED!")
+        if not event.message.file:
+            return
+
+        logging.info("SOURCE FILE RECEIVED!")
 
         task = asyncio.create_task(
             process_file(client, event.message, semaphore)
@@ -225,10 +94,6 @@ async def main():
         task.add_done_callback(active_tasks.discard)
 
     logging.info("Waiting for files in Source Channel...")
-    logging.info(
-        "Maximum parallel files: %s",
-        MAX_PARALLEL_FILES
-    )
 
     await client.run_until_disconnected()
 
