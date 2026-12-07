@@ -19,6 +19,7 @@ SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
 MAX_PARALLEL_FILES = 1
+DOWNLOAD_TIMEOUT = 1800
 
 app = Flask(__name__)
 
@@ -70,9 +71,11 @@ async def process_file(client, message, semaphore):
 
             original_name = message.file.name or "file"
             cleaned_name = clean_filename(original_name)
+            file_size = message.file.size or 0
 
             logging.info("New file detected: %s", original_name)
             logging.info("Cleaned filename: %s", cleaned_name)
+            logging.info("File size: %s MB", round(file_size / (1024 * 1024), 2))
 
             temp_dir = tempfile.mkdtemp(
                 prefix="username_remover_"
@@ -83,11 +86,30 @@ async def process_file(client, message, semaphore):
                 cleaned_name
             )
 
+            last_percent = [-1]
+
+            def progress_callback(received, total):
+                if total:
+                    percent = int(received * 100 / total)
+
+                    if percent >= last_percent[0] + 5 or percent == 100:
+                        last_percent[0] = percent
+                        logging.info(
+                            "DOWNLOAD PROGRESS: %s%% (%s MB / %s MB)",
+                            percent,
+                            round(received / (1024 * 1024), 2),
+                            round(total / (1024 * 1024), 2)
+                        )
+
             logging.info("DOWNLOADING FILE: %s", cleaned_name)
 
-            downloaded_path = await client.download_media(
-                message,
-                file=download_path
+            downloaded_path = await asyncio.wait_for(
+                client.download_media(
+                    message,
+                    file=download_path,
+                    progress_callback=progress_callback
+                ),
+                timeout=DOWNLOAD_TIMEOUT
             )
 
             if not downloaded_path or not os.path.isfile(downloaded_path):
@@ -106,6 +128,11 @@ async def process_file(client, message, semaphore):
             logging.info(
                 "CLEAN FILE SENT SUCCESSFULLY: %s",
                 cleaned_name
+            )
+
+        except asyncio.TimeoutError:
+            logging.error(
+                "DOWNLOAD TIMEOUT: File did not finish within 30 minutes."
             )
 
         except Exception:
