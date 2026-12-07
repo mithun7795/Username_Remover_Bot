@@ -147,18 +147,13 @@ async def process_file(client, message, semaphore):
                             round(total / (1024 * 1024), 2)
                         )
 
-            uploaded_file = await client.upload_file(
-                downloaded_path,
-                part_size_mb=512,
-                file_name=cleaned_name,
-                progress_callback=upload_progress
-            )
-
             await client.send_file(
                 entity=DEST_CHANNEL_ID,
-                file=uploaded_file,
+                file=downloaded_path,
                 caption=clean_caption(message.message),
-                force_document=True
+                force_document=True,
+                part_size_kb=512,
+                progress_callback=upload_progress
             )
 
             logging.info(
