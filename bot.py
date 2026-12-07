@@ -18,6 +18,8 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
+NEW_USERNAME = "@Movies_file_group"
+
 MAX_PARALLEL_FILES = 1
 DOWNLOAD_TIMEOUT = 1800
 
@@ -38,14 +40,18 @@ def clean_filename(filename):
     filename = os.path.basename(filename or "file")
     name, extension = os.path.splitext(filename)
 
+    # Remove old usernames
     name = re.sub(r'@\w+', '', name)
+
+    # Clean filename
     name = re.sub(r'\s+', ' ', name)
     name = name.strip(" ._-")
 
     if not name:
         name = "cleaned_file"
 
-    return name + extension
+    # Add new username
+    return name + "_" + NEW_USERNAME + extension
 
 
 def clean_caption(caption):
@@ -74,7 +80,7 @@ async def process_file(client, message, semaphore):
             file_size = message.file.size or 0
 
             logging.info("New file detected: %s", original_name)
-            logging.info("Cleaned filename: %s", cleaned_name)
+            logging.info("New filename: %s", cleaned_name)
             logging.info(
                 "File size: %s MB",
                 round(file_size / (1024 * 1024), 2)
@@ -126,7 +132,7 @@ async def process_file(client, message, semaphore):
                 raise RuntimeError("File download failed!")
 
             logging.info("DOWNLOAD COMPLETE: %s", cleaned_name)
-            logging.info("UPLOADING CLEANED FILE...")
+            logging.info("UPLOADING RENAMED FILE...")
 
             last_upload_percent = [-1]
 
@@ -157,7 +163,7 @@ async def process_file(client, message, semaphore):
             )
 
             logging.info(
-                "CLEAN FILE SENT SUCCESSFULLY: %s",
+                "FILE SENT SUCCESSFULLY: %s",
                 cleaned_name
             )
 
