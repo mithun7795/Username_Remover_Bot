@@ -4,11 +4,12 @@ import re
 import asyncio
 import logging
 import threading
+import tempfile
+import shutil
 
 from flask import Flask
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
-from telethon.tl import types
 
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
@@ -60,6 +61,8 @@ async def process_file(client, message, semaphore):
 
     async with semaphore:
 
+        temp_dir = None
+
         try:
             if not message.file:
                 logging.info("Source message has no file.")
@@ -69,51 +72,49 @@ async def process_file(client, message, semaphore):
             cleaned_name = clean_filename(original_name)
 
             logging.info("New file detected: %s", original_name)
+            logging.info("Cleaned filename: %s", cleaned_name)
 
-            media = message.media
-            attributes = None
+            temp_dir = tempfile.mkdtemp(
+                prefix="username_remover_"
+            )
 
-            if isinstance(media, types.MessageMediaDocument):
+            download_path = os.path.join(
+                temp_dir,
+                cleaned_name
+            )
 
-                attributes = list(media.document.attributes)
+            logging.info("DOWNLOADING FILE: %s", cleaned_name)
 
-                filename_found = False
+            downloaded_path = await client.download_media(
+                message,
+                file=download_path
+            )
 
-                for index, attribute in enumerate(attributes):
+            if not downloaded_path or not os.path.isfile(downloaded_path):
+                raise RuntimeError("File download failed!")
 
-                    if isinstance(
-                        attribute,
-                        types.DocumentAttributeFilename
-                    ):
-                        attributes[index] = (
-                            types.DocumentAttributeFilename(
-                                cleaned_name
-                            )
-                        )
-                        filename_found = True
-
-                if not filename_found:
-                    attributes.append(
-                        types.DocumentAttributeFilename(
-                            cleaned_name
-                        )
-                    )
+            logging.info("DOWNLOAD COMPLETE: %s", cleaned_name)
+            logging.info("UPLOADING CLEANED FILE...")
 
             await client.send_file(
                 entity=DEST_CHANNEL_ID,
-                file=media,
+                file=downloaded_path,
                 caption=clean_caption(message.message),
-                force_document=True,
-                attributes=attributes
+                force_document=True
             )
 
             logging.info(
-                "FAST SEND SUCCESSFUL: %s",
+                "CLEAN FILE SENT SUCCESSFULLY: %s",
                 cleaned_name
             )
 
         except Exception:
-            logging.exception("FAST SEND FAILED")
+            logging.exception("FILE PROCESSING FAILED")
+
+        finally:
+            if temp_dir and os.path.exists(temp_dir):
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                logging.info("TEMP FILE CLEANED")
 
 
 async def main():
@@ -133,7 +134,7 @@ async def main():
     await client.get_me()
 
     logging.info("USER SESSION CONNECTED!")
-    logging.info("FAST MODE STARTED!")
+    logging.info("USERNAME REMOVER STARTED!")
 
     semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
     active_tasks = set()
