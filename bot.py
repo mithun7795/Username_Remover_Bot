@@ -3,12 +3,12 @@ import os
 import re
 import asyncio
 import logging
-import tempfile
 import threading
 
 from flask import Flask
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
+from telethon.tl import types
 
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
@@ -17,7 +17,7 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
-MAX_PARALLEL_FILES = 2
+MAX_PARALLEL_FILES = 3
 
 app = Flask(__name__)
 
@@ -34,7 +34,6 @@ def home():
 
 def clean_filename(filename):
     filename = os.path.basename(filename or "file")
-
     name, extension = os.path.splitext(filename)
 
     name = re.sub(r'@\w+', '', name)
@@ -45,6 +44,16 @@ def clean_filename(filename):
         name = "cleaned_file"
 
     return name + extension
+
+
+def clean_caption(caption):
+    if not caption:
+        return None
+
+    caption = re.sub(r'@\w+', '', caption)
+    caption = re.sub(r'\s+', ' ', caption).strip()
+
+    return caption or None
 
 
 async def process_file(client, event, semaphore):
@@ -60,38 +69,50 @@ async def process_file(client, event, semaphore):
 
             logging.info("New file detected: %s", original_name)
 
-            with tempfile.TemporaryDirectory() as temp_dir:
+            media = event.message.media
+            attributes = None
 
-                file_path = os.path.join(
-                    temp_dir,
-                    cleaned_name
-                )
+            if isinstance(media, types.MessageMediaDocument):
 
-                downloaded = await client.download_media(
-                    event.message,
-                    file=file_path
-                )
+                attributes = list(media.document.attributes)
 
-                if not downloaded:
-                    logging.error("Download failed!")
-                    return
+                filename_found = False
 
-                logging.info("Download completed: %s", cleaned_name)
+                for index, attribute in enumerate(attributes):
 
-                await client.send_file(
-                    entity=DEST_CHANNEL_ID,
-                    file=downloaded,
-                    caption=event.message.message or None,
-                    force_document=True
-                )
+                    if isinstance(
+                        attribute,
+                        types.DocumentAttributeFilename
+                    ):
+                        attributes[index] = (
+                            types.DocumentAttributeFilename(
+                                cleaned_name
+                            )
+                        )
+                        filename_found = True
 
-                logging.info(
-                    "UPLOAD SUCCESSFUL: %s",
-                    cleaned_name
-                )
+                if not filename_found:
+                    attributes.append(
+                        types.DocumentAttributeFilename(
+                            cleaned_name
+                        )
+                    )
+
+            await client.send_file(
+                entity=DEST_CHANNEL_ID,
+                file=media,
+                caption=clean_caption(event.message.message),
+                force_document=True,
+                attributes=attributes
+            )
+
+            logging.info(
+                "FAST SEND SUCCESSFUL: %s",
+                cleaned_name
+            )
 
         except Exception:
-            logging.exception("File processing failed")
+            logging.exception("Fast send failed")
 
 
 async def main():
@@ -110,7 +131,7 @@ async def main():
     await client.start()
 
     logging.info("USER SESSION CONNECTED!")
-    logging.info("Username Remover Started!")
+    logging.info("FAST MODE STARTED!")
 
     semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
     active_tasks = set()
@@ -132,9 +153,6 @@ async def main():
     logging.info("Maximum parallel files: %s", MAX_PARALLEL_FILES)
 
     await client.run_until_disconnected()
-
-    if active_tasks:
-        await asyncio.gather(*active_tasks, return_exceptions=True)
 
 
 def run_bot():
