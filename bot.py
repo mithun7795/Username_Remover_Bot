@@ -18,7 +18,7 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
-MAX_PARALLEL_FILES = 3
+MAX_PARALLEL_FILES = 1
 
 app = Flask(__name__)
 
