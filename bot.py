@@ -8,27 +8,31 @@ import threading
 
 from flask import Flask
 from telethon import TelegramClient, events
-
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-BOT_TOKEN_2 = os.getenv("BOT_TOKEN_2")
+from telethon.sessions import StringSession
 
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
+SESSION_STRING = os.getenv("SESSION_STRING")
 
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
 app = Flask(__name__)
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
 
 
 @app.route("/")
 def home():
-    return "Two Bot Auto Username Remover is Running!"
+    return "Username Remover Bot is Running!"
 
 
 def clean_filename(filename):
+    filename = os.path.basename(filename or "file")
+
     name, extension = os.path.splitext(filename)
 
     name = re.sub(r'@\w+', '', name)
@@ -41,7 +45,7 @@ def clean_filename(filename):
     return name + extension
 
 
-async def process_file(client, event, worker_name):
+async def process_file(client, event):
 
     if not event.file:
         return
@@ -49,6 +53,8 @@ async def process_file(client, event, worker_name):
     try:
         original_name = event.file.name or "file"
         cleaned_name = clean_filename(original_name)
+
+        logging.info("New file detected: %s", original_name)
 
         with tempfile.TemporaryDirectory() as temp_dir:
 
@@ -63,8 +69,10 @@ async def process_file(client, event, worker_name):
             )
 
             if not downloaded:
-                logging.error("%s: Download failed", worker_name)
+                logging.error("Download failed!")
                 return
+
+            logging.info("Download completed: %s", cleaned_name)
 
             await client.send_file(
                 entity=DEST_CHANNEL_ID,
@@ -74,70 +82,43 @@ async def process_file(client, event, worker_name):
             )
 
             logging.info(
-                "%s: Clean file sent successfully!",
-                worker_name
+                "UPLOAD SUCCESSFUL: %s",
+                cleaned_name
             )
 
     except Exception:
-        logging.exception("%s: File processing failed", worker_name)
+        logging.exception("File processing failed")
 
 
 async def main():
 
-    client1 = TelegramClient(
-        "worker_one",
+    client = TelegramClient(
+        StringSession(SESSION_STRING),
         API_ID,
         API_HASH,
         connection_retries=10,
         request_retries=10,
         retry_delay=5,
         auto_reconnect=True,
-        timeout=60
+        timeout=120
     )
 
-    client2 = TelegramClient(
-        "worker_two",
-        API_ID,
-        API_HASH,
-        connection_retries=10,
-        request_retries=10,
-        retry_delay=5,
-        auto_reconnect=True,
-        timeout=60
-    )
+    await client.start()
 
-    @client1.on(events.NewMessage(
+    logging.info("USER SESSION CONNECTED!")
+    logging.info("Username Remover Started!")
+
+    @client.on(events.NewMessage(
         chats=SOURCE_CHANNEL_ID,
         incoming=True
     ))
-    async def worker_one(event):
+    async def file_handler(event):
 
-        # Worker 1 handles even message IDs
-        if event.id % 2 == 0:
-            await process_file(client1, event, "Worker 1")
+        await process_file(client, event)
 
-    @client2.on(events.NewMessage(
-        chats=SOURCE_CHANNEL_ID,
-        incoming=True
-    ))
-    async def worker_two(event):
+    logging.info("Waiting for files in Source Channel...")
 
-        # Worker 2 handles odd message IDs
-        if event.id % 2 == 1:
-            await process_file(client2, event, "Worker 2")
-
-    await client1.start(bot_token=BOT_TOKEN)
-    logging.info("Bot 1 Started!")
-
-    await client2.start(bot_token=BOT_TOKEN_2)
-    logging.info("Bot 2 Started!")
-
-    logging.info("Two Bot Auto Username Remover Started!")
-
-    await asyncio.gather(
-        client1.run_until_disconnected(),
-        client2.run_until_disconnected()
-    )
+    await client.run_until_disconnected()
 
 
 def run_bot():
@@ -145,14 +126,15 @@ def run_bot():
 
 
 if not all([
-    BOT_TOKEN,
-    BOT_TOKEN_2,
     API_ID,
     API_HASH,
+    SESSION_STRING,
     SOURCE_CHANNEL_ID,
     DEST_CHANNEL_ID
 ]):
-    raise RuntimeError("Required Environment Variables are Missing!")
+    raise RuntimeError(
+        "Required Environment Variables are Missing!"
+    )
 
 
 threading.Thread(
