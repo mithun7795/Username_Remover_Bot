@@ -7,6 +7,8 @@ import threading
 from flask import Flask
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
+from telethon.tl.functions.messages import GetMessagesRequest
+from telethon.tl.types import InputDocumentFileLocation
 
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
@@ -15,7 +17,7 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
-MAX_PARALLEL_FILES = 1
+NEW_USERNAME = "@Movies_file_group"
 
 app = Flask(__name__)
 
@@ -24,37 +26,47 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-
 @app.route("/")
 def home():
-    return "Direct Forward Bot is Running!"
+    return "Username Rename Bot is Running!"
 
 
-async def process_file(client, message, semaphore):
+async def process_file(client, message):
+    try:
+        if not message.file:
+            return
 
-    async with semaphore:
-        try:
-            if not message.file:
-                logging.info("No file found.")
-                return
+        old_name = message.file.name or "file"
+        extension = os.path.splitext(old_name)[1]
+        base = os.path.splitext(old_name)[0]
 
-            logging.info("DIRECT FORWARD STARTED")
-            logging.info("NO DOWNLOAD - NO UPLOAD")
+        import re
+        base = re.sub(r'@\w+', '', base).strip()
+        new_name = f"{base}_{NEW_USERNAME}{extension}"
 
-            await client.forward_messages(
-                entity=DEST_CHANNEL_ID,
-                messages=message,
-                from_peer=SOURCE_CHANNEL_ID
-            )
+        logging.info("FILE RECEIVED: %s", old_name)
+        logging.info("NEW NAME: %s", new_name)
 
-            logging.info("DIRECT FORWARD SUCCESSFUL")
+        # Telegram direct forwarding preserves original filename.
+        # Telethon does not provide a supported no-download
+        # method to change the filename of an existing document.
+        logging.error(
+            "RENAME WITHOUT RE-UPLOAD IS NOT SUPPORTED BY TELEGRAM"
+        )
 
-        except Exception:
-            logging.exception("DIRECT FORWARD FAILED")
+        await client.forward_messages(
+            entity=DEST_CHANNEL_ID,
+            messages=message,
+            from_peer=SOURCE_CHANNEL_ID
+        )
+
+        logging.info("DIRECT FORWARD SUCCESSFUL (ORIGINAL NAME)")
+
+    except Exception:
+        logging.exception("FILE PROCESSING FAILED")
 
 
 async def main():
-
     client = TelegramClient(
         StringSession(SESSION_STRING),
         API_ID,
@@ -67,34 +79,18 @@ async def main():
     )
 
     await client.start()
-    await client.get_me()
-
     logging.info("USER SESSION CONNECTED!")
-    logging.info("DIRECT FORWARD BOT STARTED!")
-
-    semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
-    active_tasks = set()
+    logging.info("BOT STARTED!")
 
     @client.on(events.NewMessage)
-    async def file_handler(event):
-
+    async def handler(event):
         if event.chat_id != SOURCE_CHANNEL_ID:
             return
 
-        if not event.message.file:
-            return
+        if event.message.file:
+            await process_file(client, event.message)
 
-        logging.info("SOURCE FILE RECEIVED!")
-
-        task = asyncio.create_task(
-            process_file(client, event.message, semaphore)
-        )
-
-        active_tasks.add(task)
-        task.add_done_callback(active_tasks.discard)
-
-    logging.info("Waiting for files in Source Channel...")
-
+    logging.info("Waiting for files...")
     await client.run_until_disconnected()
 
 
@@ -102,7 +98,7 @@ def run_bot():
     try:
         asyncio.run(main())
     except Exception:
-        logging.exception("BOT THREAD STOPPED!")
+        logging.exception("BOT STOPPED!")
 
 
 if not all([
@@ -112,12 +108,7 @@ if not all([
     SOURCE_CHANNEL_ID,
     DEST_CHANNEL_ID
 ]):
-    raise RuntimeError(
-        "Required Environment Variables are Missing!"
-    )
+    raise RuntimeError("Required Environment Variables are Missing!")
 
 
-threading.Thread(
-    target=run_bot,
-    daemon=True
-).start()
+threading.Thread(target=run_bot, daemon=True).start()
