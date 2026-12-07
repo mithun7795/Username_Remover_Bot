@@ -75,7 +75,10 @@ async def process_file(client, message, semaphore):
 
             logging.info("New file detected: %s", original_name)
             logging.info("Cleaned filename: %s", cleaned_name)
-            logging.info("File size: %s MB", round(file_size / (1024 * 1024), 2))
+            logging.info(
+                "File size: %s MB",
+                round(file_size / (1024 * 1024), 2)
+            )
 
             temp_dir = tempfile.mkdtemp(
                 prefix="username_remover_"
@@ -86,14 +89,18 @@ async def process_file(client, message, semaphore):
                 cleaned_name
             )
 
-            last_percent = [-1]
+            last_download_percent = [-1]
 
-            def progress_callback(received, total):
+            def download_progress(received, total):
                 if total:
                     percent = int(received * 100 / total)
 
-                    if percent >= last_percent[0] + 5 or percent == 100:
-                        last_percent[0] = percent
+                    if (
+                        percent >= last_download_percent[0] + 5
+                        or percent == 100
+                    ):
+                        last_download_percent[0] = percent
+
                         logging.info(
                             "DOWNLOAD PROGRESS: %s%% (%s MB / %s MB)",
                             percent,
@@ -107,20 +114,49 @@ async def process_file(client, message, semaphore):
                 client.download_media(
                     message,
                     file=download_path,
-                    progress_callback=progress_callback
+                    progress_callback=download_progress
                 ),
                 timeout=DOWNLOAD_TIMEOUT
             )
 
-            if not downloaded_path or not os.path.isfile(downloaded_path):
+            if (
+                not downloaded_path
+                or not os.path.isfile(downloaded_path)
+            ):
                 raise RuntimeError("File download failed!")
 
             logging.info("DOWNLOAD COMPLETE: %s", cleaned_name)
             logging.info("UPLOADING CLEANED FILE...")
 
+            last_upload_percent = [-1]
+
+            def upload_progress(sent, total):
+                if total:
+                    percent = int(sent * 100 / total)
+
+                    if (
+                        percent >= last_upload_percent[0] + 5
+                        or percent == 100
+                    ):
+                        last_upload_percent[0] = percent
+
+                        logging.info(
+                            "UPLOAD PROGRESS: %s%% (%s MB / %s MB)",
+                            percent,
+                            round(sent / (1024 * 1024), 2),
+                            round(total / (1024 * 1024), 2)
+                        )
+
+            uploaded_file = await client.upload_file(
+                downloaded_path,
+                part_size_mb=512,
+                file_name=cleaned_name,
+                progress_callback=upload_progress
+            )
+
             await client.send_file(
                 entity=DEST_CHANNEL_ID,
-                file=downloaded_path,
+                file=uploaded_file,
                 caption=clean_caption(message.message),
                 force_document=True
             )
