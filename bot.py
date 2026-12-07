@@ -10,6 +10,8 @@ from flask import Flask
 from telethon import TelegramClient, events
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN_2 = os.getenv("BOT_TOKEN_2")
+
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
 
@@ -23,7 +25,7 @@ logging.basicConfig(level=logging.INFO)
 
 @app.route("/")
 def home():
-    return "Auto Username Remover Bot is Running!"
+    return "Two Bot Auto Username Remover is Running!"
 
 
 def clean_filename(filename):
@@ -39,14 +41,51 @@ def clean_filename(filename):
     return name + extension
 
 
-def run_bot():
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
+async def process_file(client, event, worker_name):
 
-    file_lock = asyncio.Lock()
+    if not event.file:
+        return
 
-    client = TelegramClient(
-        "auto_forward_bot",
+    try:
+        original_name = event.file.name or "file"
+        cleaned_name = clean_filename(original_name)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+
+            file_path = os.path.join(
+                temp_dir,
+                cleaned_name
+            )
+
+            downloaded = await client.download_media(
+                event.message,
+                file=file_path
+            )
+
+            if not downloaded:
+                logging.error("%s: Download failed", worker_name)
+                return
+
+            await client.send_file(
+                entity=DEST_CHANNEL_ID,
+                file=downloaded,
+                caption=event.message.message or None,
+                force_document=True
+            )
+
+            logging.info(
+                "%s: Clean file sent successfully!",
+                worker_name
+            )
+
+    except Exception:
+        logging.exception("%s: File processing failed", worker_name)
+
+
+async def main():
+
+    client1 = TelegramClient(
+        "worker_one",
         API_ID,
         API_HASH,
         connection_retries=10,
@@ -56,67 +95,64 @@ def run_bot():
         timeout=60
     )
 
-    @client.on(events.NewMessage(
+    client2 = TelegramClient(
+        "worker_two",
+        API_ID,
+        API_HASH,
+        connection_retries=10,
+        request_retries=10,
+        retry_delay=5,
+        auto_reconnect=True,
+        timeout=60
+    )
+
+    @client1.on(events.NewMessage(
         chats=SOURCE_CHANNEL_ID,
         incoming=True
     ))
-    async def auto_copy(event):
+    async def worker_one(event):
 
-        if not event.file:
-            return
+        # Worker 1 handles even message IDs
+        if event.id % 2 == 0:
+            await process_file(client1, event, "Worker 1")
 
-        async with file_lock:
-            try:
-                original_name = event.file.name or "file"
-                cleaned_name = clean_filename(original_name)
+    @client2.on(events.NewMessage(
+        chats=SOURCE_CHANNEL_ID,
+        incoming=True
+    ))
+    async def worker_two(event):
 
-                with tempfile.TemporaryDirectory() as temp_dir:
+        # Worker 2 handles odd message IDs
+        if event.id % 2 == 1:
+            await process_file(client2, event, "Worker 2")
 
-                    file_path = os.path.join(
-                        temp_dir,
-                        cleaned_name
-                    )
+    await client1.start(bot_token=BOT_TOKEN)
+    logging.info("Bot 1 Started!")
 
-                    downloaded = await client.download_media(
-                        event.message,
-                        file=file_path
-                    )
+    await client2.start(bot_token=BOT_TOKEN_2)
+    logging.info("Bot 2 Started!")
 
-                    if not downloaded:
-                        logging.error("File download failed!")
-                        return
+    logging.info("Two Bot Auto Username Remover Started!")
 
-                    await client.send_file(
-                        entity=DEST_CHANNEL_ID,
-                        file=downloaded,
-                        caption=event.message.message or None,
-                        force_document=True
-                    )
+    await asyncio.gather(
+        client1.run_until_disconnected(),
+        client2.run_until_disconnected()
+    )
 
-                    logging.info(
-                        "Clean file sent successfully!"
-                    )
 
-            except Exception:
-                logging.exception("File processing failed!")
-
-    client.start(bot_token=BOT_TOKEN)
-
-    logging.info("Auto Username Remover Bot Started!")
-
-    client.run_until_disconnected()
+def run_bot():
+    asyncio.run(main())
 
 
 if not all([
     BOT_TOKEN,
+    BOT_TOKEN_2,
     API_ID,
     API_HASH,
     SOURCE_CHANNEL_ID,
     DEST_CHANNEL_ID
 ]):
-    raise RuntimeError(
-        "Required Environment Variables are Missing!"
-    )
+    raise RuntimeError("Required Environment Variables are Missing!")
 
 
 threading.Thread(
