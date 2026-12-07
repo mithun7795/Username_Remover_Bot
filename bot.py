@@ -56,20 +56,21 @@ def clean_caption(caption):
     return caption or None
 
 
-async def process_file(client, event, semaphore):
+async def process_file(client, message, semaphore):
 
     async with semaphore:
 
-        if not event.file:
-            return
-
         try:
-            original_name = event.file.name or "file"
+            if not message.file:
+                logging.info("Source message has no file.")
+                return
+
+            original_name = message.file.name or "file"
             cleaned_name = clean_filename(original_name)
 
             logging.info("New file detected: %s", original_name)
 
-            media = event.message.media
+            media = message.media
             attributes = None
 
             if isinstance(media, types.MessageMediaDocument):
@@ -101,7 +102,7 @@ async def process_file(client, event, semaphore):
             await client.send_file(
                 entity=DEST_CHANNEL_ID,
                 file=media,
-                caption=clean_caption(event.message.message),
+                caption=clean_caption(message.message),
                 force_document=True,
                 attributes=attributes
             )
@@ -112,7 +113,7 @@ async def process_file(client, event, semaphore):
             )
 
         except Exception:
-            logging.exception("Fast send failed")
+            logging.exception("FAST SEND FAILED")
 
 
 async def main():
@@ -129,6 +130,7 @@ async def main():
     )
 
     await client.start()
+    await client.get_me()
 
     logging.info("USER SESSION CONNECTED!")
     logging.info("FAST MODE STARTED!")
@@ -136,27 +138,41 @@ async def main():
     semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
     active_tasks = set()
 
-    @client.on(events.NewMessage(
-        chats=SOURCE_CHANNEL_ID,
-        incoming=True
-    ))
+    @client.on(events.NewMessage)
     async def file_handler(event):
 
+        if event.is_channel:
+            logging.info(
+                "Channel update received: chat_id=%s",
+                event.chat_id
+            )
+
+        if event.chat_id != SOURCE_CHANNEL_ID:
+            return
+
+        logging.info("SOURCE CHANNEL MESSAGE RECEIVED!")
+
         task = asyncio.create_task(
-            process_file(client, event, semaphore)
+            process_file(client, event.message, semaphore)
         )
 
         active_tasks.add(task)
         task.add_done_callback(active_tasks.discard)
 
     logging.info("Waiting for files in Source Channel...")
-    logging.info("Maximum parallel files: %s", MAX_PARALLEL_FILES)
+    logging.info(
+        "Maximum parallel files: %s",
+        MAX_PARALLEL_FILES
+    )
 
     await client.run_until_disconnected()
 
 
 def run_bot():
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception:
+        logging.exception("BOT THREAD STOPPED!")
 
 
 if not all([
