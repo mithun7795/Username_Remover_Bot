@@ -1,14 +1,14 @@
 
 import os
+import re
 import asyncio
 import logging
 import threading
+import tempfile
 
 from flask import Flask
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
-from telethon.tl.functions.messages import GetMessagesRequest
-from telethon.tl.types import InputDocumentFileLocation
 
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH")
@@ -18,6 +18,7 @@ SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
 NEW_USERNAME = "@Movies_file_group"
+MAX_PARALLEL_FILES = 1
 
 app = Flask(__name__)
 
@@ -26,47 +27,73 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
+
 @app.route("/")
 def home():
     return "Username Rename Bot is Running!"
 
 
-async def process_file(client, message):
-    try:
-        if not message.file:
-            return
+def clean_filename(old_name):
+    name, extension = os.path.splitext(old_name)
 
-        old_name = message.file.name or "file"
-        extension = os.path.splitext(old_name)[1]
-        base = os.path.splitext(old_name)[0]
+    # Remove old usernames
+    name = re.sub(r"@\w+", "", name)
 
-        import re
-        base = re.sub(r'@\w+', '', base).strip()
-        new_name = f"{base}_{NEW_USERNAME}{extension}"
+    # Add the new username
+    name = name.strip(" _-.")
+    new_name = f"{name}_{NEW_USERNAME}{extension}"
 
-        logging.info("FILE RECEIVED: %s", old_name)
-        logging.info("NEW NAME: %s", new_name)
+    return new_name
 
-        # Telegram direct forwarding preserves original filename.
-        # Telethon does not provide a supported no-download
-        # method to change the filename of an existing document.
-        logging.error(
-            "RENAME WITHOUT RE-UPLOAD IS NOT SUPPORTED BY TELEGRAM"
-        )
 
-        await client.forward_messages(
-            entity=DEST_CHANNEL_ID,
-            messages=message,
-            from_peer=SOURCE_CHANNEL_ID
-        )
+async def process_file(client, message, semaphore):
 
-        logging.info("DIRECT FORWARD SUCCESSFUL (ORIGINAL NAME)")
+    async with semaphore:
+        try:
+            if not message.file:
+                return
 
-    except Exception:
-        logging.exception("FILE PROCESSING FAILED")
+            old_name = message.file.name or "Telegram_File"
+
+            new_name = clean_filename(old_name)
+
+            logging.info("SOURCE FILE RECEIVED!")
+            logging.info("OLD NAME: %s", old_name)
+            logging.info("NEW NAME: %s", new_name)
+
+            with tempfile.TemporaryDirectory() as temp_dir:
+
+                file_path = os.path.join(temp_dir, new_name)
+
+                logging.info("DOWNLOADING FILE...")
+
+                downloaded = await client.download_media(
+                    message,
+                    file=file_path
+                )
+
+                if not downloaded:
+                    logging.error("DOWNLOAD FAILED!")
+                    return
+
+                logging.info("DOWNLOAD COMPLETE!")
+                logging.info("UPLOADING RENAMED FILE...")
+
+                await client.send_file(
+                    entity=DEST_CHANNEL_ID,
+                    file=downloaded,
+                    force_document=True,
+                    caption=message.message or ""
+                )
+
+                logging.info("RENAMED FILE SENT SUCCESSFULLY!")
+
+        except Exception:
+            logging.exception("FILE PROCESSING FAILED!")
 
 
 async def main():
+
     client = TelegramClient(
         StringSession(SESSION_STRING),
         API_ID,
@@ -79,18 +106,28 @@ async def main():
     )
 
     await client.start()
+    await client.get_me()
+
     logging.info("USER SESSION CONNECTED!")
-    logging.info("BOT STARTED!")
+    logging.info("USERNAME RENAME BOT STARTED!")
+
+    semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
 
     @client.on(events.NewMessage)
-    async def handler(event):
+    async def file_handler(event):
+
         if event.chat_id != SOURCE_CHANNEL_ID:
             return
 
-        if event.message.file:
-            await process_file(client, event.message)
+        if not event.message.file:
+            return
 
-    logging.info("Waiting for files...")
+        asyncio.create_task(
+            process_file(client, event.message, semaphore)
+        )
+
+    logging.info("Waiting for files in Source Channel...")
+
     await client.run_until_disconnected()
 
 
@@ -98,7 +135,7 @@ def run_bot():
     try:
         asyncio.run(main())
     except Exception:
-        logging.exception("BOT STOPPED!")
+        logging.exception("BOT THREAD STOPPED!")
 
 
 if not all([
@@ -108,7 +145,12 @@ if not all([
     SOURCE_CHANNEL_ID,
     DEST_CHANNEL_ID
 ]):
-    raise RuntimeError("Required Environment Variables are Missing!")
+    raise RuntimeError(
+        "Required Environment Variables are Missing!"
+    )
 
 
-threading.Thread(target=run_bot, daemon=True).start()
+threading.Thread(
+    target=run_bot,
+    daemon=True
+).start()
