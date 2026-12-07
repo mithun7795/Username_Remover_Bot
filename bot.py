@@ -17,6 +17,8 @@ SESSION_STRING = os.getenv("SESSION_STRING")
 SOURCE_CHANNEL_ID = int(os.getenv("SOURCE_CHANNEL_ID", "0"))
 DEST_CHANNEL_ID = int(os.getenv("DEST_CHANNEL_ID", "0"))
 
+MAX_PARALLEL_FILES = 2
+
 app = Flask(__name__)
 
 logging.basicConfig(
@@ -45,49 +47,51 @@ def clean_filename(filename):
     return name + extension
 
 
-async def process_file(client, event):
+async def process_file(client, event, semaphore):
 
-    if not event.file:
-        return
+    async with semaphore:
 
-    try:
-        original_name = event.file.name or "file"
-        cleaned_name = clean_filename(original_name)
+        if not event.file:
+            return
 
-        logging.info("New file detected: %s", original_name)
+        try:
+            original_name = event.file.name or "file"
+            cleaned_name = clean_filename(original_name)
 
-        with tempfile.TemporaryDirectory() as temp_dir:
+            logging.info("New file detected: %s", original_name)
 
-            file_path = os.path.join(
-                temp_dir,
-                cleaned_name
-            )
+            with tempfile.TemporaryDirectory() as temp_dir:
 
-            downloaded = await client.download_media(
-                event.message,
-                file=file_path
-            )
+                file_path = os.path.join(
+                    temp_dir,
+                    cleaned_name
+                )
 
-            if not downloaded:
-                logging.error("Download failed!")
-                return
+                downloaded = await client.download_media(
+                    event.message,
+                    file=file_path
+                )
 
-            logging.info("Download completed: %s", cleaned_name)
+                if not downloaded:
+                    logging.error("Download failed!")
+                    return
 
-            await client.send_file(
-                entity=DEST_CHANNEL_ID,
-                file=downloaded,
-                caption=event.message.message or None,
-                force_document=True
-            )
+                logging.info("Download completed: %s", cleaned_name)
 
-            logging.info(
-                "UPLOAD SUCCESSFUL: %s",
-                cleaned_name
-            )
+                await client.send_file(
+                    entity=DEST_CHANNEL_ID,
+                    file=downloaded,
+                    caption=event.message.message or None,
+                    force_document=True
+                )
 
-    except Exception:
-        logging.exception("File processing failed")
+                logging.info(
+                    "UPLOAD SUCCESSFUL: %s",
+                    cleaned_name
+                )
+
+        except Exception:
+            logging.exception("File processing failed")
 
 
 async def main():
@@ -108,17 +112,29 @@ async def main():
     logging.info("USER SESSION CONNECTED!")
     logging.info("Username Remover Started!")
 
+    semaphore = asyncio.Semaphore(MAX_PARALLEL_FILES)
+    active_tasks = set()
+
     @client.on(events.NewMessage(
         chats=SOURCE_CHANNEL_ID,
         incoming=True
     ))
     async def file_handler(event):
 
-        await process_file(client, event)
+        task = asyncio.create_task(
+            process_file(client, event, semaphore)
+        )
+
+        active_tasks.add(task)
+        task.add_done_callback(active_tasks.discard)
 
     logging.info("Waiting for files in Source Channel...")
+    logging.info("Maximum parallel files: %s", MAX_PARALLEL_FILES)
 
     await client.run_until_disconnected()
+
+    if active_tasks:
+        await asyncio.gather(*active_tasks, return_exceptions=True)
 
 
 def run_bot():
